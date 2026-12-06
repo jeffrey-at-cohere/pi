@@ -6,6 +6,7 @@ import { createInMemoryModelRegistry } from "./model-runtime-test-utils.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import { createEventBus } from "../src/core/event-bus.ts";
@@ -554,6 +555,28 @@ describe("ExtensionRunner", () => {
 
 			controller.abort();
 			expect(ctx.signal?.aborted).toBe(true);
+		});
+
+		it("gives a headless context a working theme before any theme is initialized", async () => {
+			const themeKey = Symbol.for("@earendil-works/pi-coding-agent:theme");
+			const globals = globalThis as Record<symbol, unknown>;
+			const initialized = globals[themeKey];
+			delete globals[themeKey];
+			try {
+				const result = await discoverAndLoadExtensions([], tempDir, tempDir);
+				const runner = new ExtensionRunner(
+					result.extensions,
+					result.runtime,
+					tempDir,
+					sessionManager,
+					modelRegistry,
+				);
+
+				// An SDK host has no UI and never calls initTheme(); extensions still style status text.
+				expect(stripVTControlCharacters(runner.createContext().ui.theme.fg("accent", "ready"))).toBe("ready");
+			} finally {
+				globals[themeKey] = initialized;
+			}
 		});
 
 		it("exposes print mode and hasUI false by default", async () => {
