@@ -125,6 +125,8 @@ export function createMcpToolDefinition(options: {
 	exposure: McpExposure;
 	namespace: ToolNamespace;
 	timeoutMs: number;
+	/** Where output too long for the model goes. Default: the host's temp directory. */
+	saveOutput?: McpOutputSaver;
 	getClient: () => Promise<McpToolCaller>;
 	/** Whether `read_mcp_resource` can read the server's resources. */
 	readableResources?: () => boolean;
@@ -156,7 +158,10 @@ export function createMcpToolDefinition(options: {
 					onUpdate?.({ content: [{ type: "text", text }], details: { server, tool: tool.name } });
 				},
 			});
-			return convertMcpResult(server, tool.name, result, { readableResources: options.readableResources?.() });
+			return convertMcpResult(server, tool.name, result, {
+				readableResources: options.readableResources?.(),
+				...(options.saveOutput ? { saveOutput: options.saveOutput } : {}),
+			});
 		},
 	};
 }
