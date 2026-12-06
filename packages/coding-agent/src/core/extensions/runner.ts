@@ -752,7 +752,16 @@ export class ExtensionRunner {
 		return () => this.errorListeners.delete(listener);
 	}
 
+	/**
+	 * Report an extension error to the listeners. With none (an SDK host that did not pass
+	 * `onError` to `bindExtensions`), it goes to stderr, so a failing handler is never silent.
+	 * Every mode registers a listener, so this never draws over the interactive TUI.
+	 */
 	emitError(error: ExtensionError): void {
+		if (this.errorListeners.size === 0) {
+			console.error(`Extension error (${error.extensionPath}, ${error.event}): ${error.error}`);
+			return;
+		}
 		for (const listener of this.errorListeners) {
 			listener(error);
 		}

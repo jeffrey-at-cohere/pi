@@ -628,6 +628,36 @@ describe("ExtensionRunner", () => {
 			expect(errors[0].event).toBe("context");
 		});
 
+		it("reports a handler error on stderr when no error listener is registered", async () => {
+			const runtime = createExtensionRuntime();
+			const extension = await loadExtensionFromFactory(
+				(pi) => {
+					pi.on("context", async () => {
+						throw new Error("Handler error!");
+					});
+				},
+				tempDir,
+				createEventBus(),
+				runtime,
+				"<thrower>",
+			);
+			const runner = new ExtensionRunner([extension], runtime, tempDir, sessionManager, modelRegistry);
+			const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+
+			// An SDK host that never passed onError would otherwise not see the failure at all.
+			await runner.emitContext([]);
+			const unheard = stderr.mock.calls.map((args) => args.join(" "));
+			const listened: string[] = [];
+			runner.onError((error) => listened.push(error.error));
+			await runner.emitContext([]);
+			const heard = stderr.mock.calls.length;
+			stderr.mockRestore();
+
+			expect(unheard).toEqual(["Extension error (<thrower>, context): Handler error!"]);
+			expect(listened).toEqual(["Handler error!"]);
+			expect(heard).toBe(1);
+		});
+
 		// Regression test for #9068.
 		it("fails closed when a user_bash handler throws", async () => {
 			const extCode = `
