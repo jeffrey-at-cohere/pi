@@ -13,7 +13,7 @@ try {
   await session.prompt("What files are in the current directory?");
   console.log(session.getLastAssistantText());
 } finally {
-  session.dispose();
+  await session.shutdown();
 }
 ```
 
@@ -53,7 +53,9 @@ See the checked [sessions example](../examples/sdk/11-sessions.ts) for creating,
 
 `cwd` selects the workspace used for project resource discovery, context files, session grouping, and built-in tool paths. Pass it explicitly when the target differs from `process.cwd()`.
 
-`session.dispose()` aborts active work, invalidates extension contexts, disconnects from the agent, and removes event listeners. Call it when the session is no longer needed.
+`await session.shutdown()` ends a session: it aborts active work, emits `session_shutdown` so extensions release what they hold (connections, child processes), and disposes the session. Call it when the session is no longer needed.
+
+`session.dispose()` aborts active work, invalidates extension contexts, disconnects from the agent, and removes event listeners, without emitting `session_shutdown`. Use it only when the host has emitted that event itself or has no extensions to clean up.
 
 `AgentSessionRuntime` adds `newSession()`, `switchSession()`, `fork()`, and `importFromJsonl()`. Each operation replaces the active `AgentSession` and recreates services for the target working directory.
 

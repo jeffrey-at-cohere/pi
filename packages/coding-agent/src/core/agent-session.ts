@@ -101,6 +101,7 @@ import {
 	type SessionBeforeTreeResult,
 	type SessionBoundaryDraft,
 	type SessionCompactFailedEvent,
+	type SessionShutdownEvent,
 	type SessionStartEvent,
 	type ShutdownHandler,
 	type ToolDefinition,
@@ -523,6 +524,7 @@ export class AgentSession {
 	private _extensionErrorUnsubscriber?: () => void;
 	// Set by bindExtensions(): reload() restarts extensions only if the host started them.
 	private _extensionsBound = false;
+	private _shutdownStarted = false;
 
 	private _modelRuntime: ModelRuntime;
 	private _cacheWarmer?: Pick<CacheWarmer, "cancel" | "status" | "onAgentSettled" | "onModeChanged" | "onWarmed">;
@@ -1497,8 +1499,21 @@ export class AgentSession {
 	}
 
 	/**
-	 * Remove all listeners and disconnect from agent.
-	 * Call this when completely done with the session.
+	 * End the session: abort active work, emit `session_shutdown` so extensions release what they
+	 * hold (connections, child processes, sandboxes), then dispose. A host that is done with a
+	 * session calls this; `dispose()` alone skips the extensions' cleanup. Later calls do nothing.
+	 */
+	async shutdown(reason: SessionShutdownEvent["reason"] = "quit"): Promise<void> {
+		if (this._shutdownStarted) return;
+		this._shutdownStarted = true;
+		await this.abort();
+		await emitSessionShutdownEvent(this._extensionRunner, { type: "session_shutdown", reason });
+		this.dispose();
+	}
+
+	/**
+	 * Remove all listeners and disconnect from agent, without emitting `session_shutdown`
+	 * (see {@link shutdown}). Session replacement emits that event itself before disposing.
 	 */
 	dispose(): void {
 		try {
