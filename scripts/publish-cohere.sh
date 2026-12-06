@@ -10,13 +10,13 @@ if [ -n "$(git status --porcelain)" ]; then echo "refusing: the tree is dirty" >
 RELEASE=$(node -p 'require("./packages/coding-agent/package.json").version')
 VERSION="$RELEASE-cohere.$N"
 SHA=$(git rev-parse HEAD)
-npm run build
+npm run build  # the packages are packed and published as built here: their own pack/publish scripts don't run
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 NPMRC="$STAGE/.npmrc"
 printf '@cohere-ai:registry=%s\n//%s:_authToken=%s\n' "$REGISTRY" "${REGISTRY#https://}" "$(gcloud auth print-access-token)" > "$NPMRC"
 for pkg in ai coding-agent; do
-  (cd "packages/$pkg" && npm pack --silent --pack-destination "$STAGE" > "$STAGE/$pkg.name")
+  (cd "packages/$pkg" && npm pack --silent --ignore-scripts --pack-destination "$STAGE" > "$STAGE/$pkg.name")
   mkdir -p "$STAGE/$pkg" && tar -xzf "$STAGE/$(cat "$STAGE/$pkg.name")" -C "$STAGE/$pkg" --strip-components=1
   # Rename, version, and make pi-coding-agent use this build's pi-ai, never the stock one.
   node -e '
@@ -28,6 +28,6 @@ for pkg in ai coding-agent; do
     if (pkg.dependencies?.["@earendil-works/pi-ai"]) pkg.dependencies["@earendil-works/pi-ai"] = `npm:@cohere-ai/pi-ai@${version}`;
     fs.writeFileSync(file, JSON.stringify(pkg, null, "\t") + "\n");
   ' "$STAGE/$pkg/package.json" "$VERSION" "$SHA"
-  (cd "$STAGE/$pkg" && npm publish --userconfig "$NPMRC" --registry "$REGISTRY" --tag cohere)
+  (cd "$STAGE/$pkg" && npm publish --ignore-scripts --userconfig "$NPMRC" --registry "$REGISTRY" --tag cohere)
 done
 echo "published @cohere-ai/pi-ai@$VERSION and @cohere-ai/pi-coding-agent@$VERSION from $SHA"
