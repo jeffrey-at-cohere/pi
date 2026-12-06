@@ -124,10 +124,23 @@ export function resolveTranscript(
 // object's declaration and its serialized form are built once.
 const declarations = new WeakMap<Tool, Tool>();
 const serializedDeclarations = new WeakMap<Tool, string>();
+// Every session of a process declares the same schema objects (a tool module's constant). Each one's
+// plain JSON copy is built once and shared by every declaration of it.
+const plainSchemas = new WeakMap<Tool["parameters"], Tool["parameters"]>();
+
+function plainSchema(parameters: Tool["parameters"]): Tool["parameters"] {
+	let plain = plainSchemas.get(parameters);
+	if (!plain) {
+		plain = JSON.parse(JSON.stringify(parameters)) as Tool["parameters"];
+		plainSchemas.set(parameters, plain);
+	}
+	return plain;
+}
 
 /**
  * Strip executable and display-only fields from a tool before transcript comparison or persistence.
- * The same tool object gets the same declaration, and a declaration is its own declaration.
+ * The same tool object gets the same declaration, a declaration is its own declaration, and
+ * declarations of the same schema object share one plain copy of it.
  */
 export function toToolDeclaration(tool: Tool): Tool {
 	const cached = declarations.get(tool);
@@ -135,7 +148,7 @@ export function toToolDeclaration(tool: Tool): Tool {
 	const declaration: Tool = {
 		name: tool.name,
 		description: tool.description,
-		parameters: JSON.parse(JSON.stringify(tool.parameters)) as Tool["parameters"],
+		parameters: plainSchema(tool.parameters),
 		...(tool.constrainedSampling === undefined ? {} : { constrainedSampling: tool.constrainedSampling }),
 	};
 	declarations.set(tool, declaration);

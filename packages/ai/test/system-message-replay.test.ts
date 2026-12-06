@@ -149,6 +149,18 @@ describe("system message replay", () => {
 		expect(getToolStateChanges([toToolDeclaration(before)], [after]).toolsAdded).toEqual([toToolDeclaration(after)]);
 	});
 
+	test("declarations of one schema object share its plain copy", () => {
+		const schema = Type.Object({ path: Type.String() });
+		// Two sessions wrap the same tool module's schema in their own tool objects.
+		const first = toToolDeclaration({ name: "read", description: "read", parameters: schema });
+		const second = toToolDeclaration({ name: "read", description: "read", parameters: schema });
+
+		expect(second.parameters).toBe(first.parameters);
+		expect(first.parameters).not.toBe(schema);
+		expect(first.parameters).toEqual(JSON.parse(JSON.stringify(schema)));
+		expect(declarationsEqual(first, { name: "read", description: "read", parameters: schema })).toBe(true);
+	});
+
 	test("detects non-additive tool history and redefinitions", () => {
 		expect(hasNonAdditiveToolChanges(transcript.messages)).toBe(true);
 		expect(hasToolRedefinitions(transcript.messages)).toBe(false);
