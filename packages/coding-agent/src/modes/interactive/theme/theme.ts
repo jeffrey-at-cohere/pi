@@ -663,6 +663,19 @@ function getGlobalTheme(): Theme | undefined {
 	return (globalThis as Record<symbol, Theme | undefined>)[THEME_KEY];
 }
 
+let headlessTheme: Theme | undefined;
+
+/**
+ * The `theme` proxy once a theme is initialized. Before that, as in an SDK host with no UI, the
+ * system theme, built once: extensions still style text for UI calls that do nothing, and reading
+ * the proxy would throw.
+ */
+export function getThemeOrHeadless(): Theme {
+	if (getGlobalTheme()) return theme;
+	headlessTheme ??= createSystemTheme();
+	return headlessTheme;
+}
+
 function setGlobalTheme(t: Theme): void {
 	(globalThis as Record<symbol, Theme>)[THEME_KEY] = t;
 	(globalThis as Record<symbol, Theme>)[THEME_KEY_OLD] = t;
