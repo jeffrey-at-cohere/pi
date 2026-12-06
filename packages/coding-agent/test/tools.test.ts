@@ -723,6 +723,53 @@ describe("Coding Agent Tools", () => {
 			expect(getShellConfigSpy).toHaveBeenCalledWith("/custom/bash");
 		});
 
+		it("does not build the environment for operations that never read it", async () => {
+			const getShellEnvSpy = vi.spyOn(shellModule, "getShellEnv");
+			const remoteBash = createBashTool(testDir, { operations: { exec: async () => ({ exitCode: 0 }) } });
+
+			await remoteBash.execute("test-call-env-unread", { command: "echo test" });
+
+			// Building it walks all of process.env on every call.
+			expect(getShellEnvSpy).not.toHaveBeenCalled();
+		});
+
+		it("builds the environment once for operations that read it", async () => {
+			const getShellEnvSpy = vi.spyOn(shellModule, "getShellEnv");
+			const seen: Array<NodeJS.ProcessEnv | undefined> = [];
+			const envBash = createBashTool(testDir, {
+				operations: {
+					exec: async (_command, _cwd, options) => {
+						seen.push(options.env, options.env);
+						return { exitCode: 0 };
+					},
+				},
+			});
+
+			await envBash.execute("test-call-env-read", { command: "echo test" });
+
+			expect(getShellEnvSpy).toHaveBeenCalledTimes(1);
+			expect(seen[0]).toBe(seen[1]);
+			expect(seen[0]?.PATH ?? seen[0]?.Path).toBeDefined();
+		});
+
+		it("gives a spawn hook the environment and the operations its changes", async () => {
+			let received: NodeJS.ProcessEnv | undefined;
+			const hookedBash = createBashTool(testDir, {
+				spawnHook: (context) => ({ ...context, env: { ...context.env, HOOKED: "1" } }),
+				operations: {
+					exec: async (_command, _cwd, options) => {
+						received = options.env;
+						return { exitCode: 0 };
+					},
+				},
+			});
+
+			await hookedBash.execute("test-call-env-hook", { command: "echo test" });
+
+			expect(received?.HOOKED).toBe("1");
+			expect(received?.PATH ?? received?.Path).toBeDefined();
+		});
+
 		it("should send commands over stdin when shell resolution requires it", async () => {
 			vi.spyOn(shellModule, "getShellConfig").mockReturnValue({
 				shell: process.execPath,

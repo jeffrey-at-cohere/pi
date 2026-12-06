@@ -223,6 +223,11 @@ export interface BashSpawnContext {
 
 export type BashSpawnHook = (context: BashSpawnContext) => BashSpawnContext;
 
+/**
+ * The command, cwd, and environment the operations run with. Building the environment walks all of
+ * `process.env`, and operations that run elsewhere (SSH, a sandbox) usually ignore it, so without a
+ * spawn hook it is built only when read. A hook gets it built, since it may read or change it.
+ */
 function resolveSpawnContext(
 	command: string,
 	cwd: string,
@@ -230,7 +235,21 @@ function resolveSpawnContext(
 	exposeSessionEnvironment: boolean,
 	ctx: ExtensionContext | undefined,
 ): BashSpawnContext {
-	const env = { ...getShellEnv() };
+	const buildEnv = () => spawnEnv(exposeSessionEnvironment, ctx);
+	if (spawnHook) return spawnHook({ command, cwd, env: buildEnv() });
+	let env: NodeJS.ProcessEnv | undefined;
+	return {
+		command,
+		cwd,
+		get env() {
+			env ??= buildEnv();
+			return env;
+		},
+	};
+}
+
+function spawnEnv(exposeSessionEnvironment: boolean, ctx: ExtensionContext | undefined): NodeJS.ProcessEnv {
+	const env = getShellEnv();
 	delete env.PI_SESSION_ID;
 	delete env.PI_SESSION_FILE;
 	delete env.PI_PROVIDER;
@@ -247,8 +266,7 @@ function resolveSpawnContext(
 		}
 		if (ctx.thinkingLevel) env.PI_REASONING_LEVEL = ctx.thinkingLevel;
 	}
-	const baseContext: BashSpawnContext = { command, cwd, env };
-	return spawnHook ? spawnHook(baseContext) : baseContext;
+	return env;
 }
 
 export interface BashToolOptions {
@@ -410,7 +428,10 @@ export function createShellToolDefinition(
 						onData: handleData,
 						signal,
 						timeout,
-						env: spawnContext.env,
+						// Read only if the operations use it (see resolveSpawnContext).
+						get env() {
+							return spawnContext.env;
+						},
 					});
 					exitCode = result.exitCode;
 				} catch (err) {
