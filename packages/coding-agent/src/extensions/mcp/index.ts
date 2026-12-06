@@ -27,7 +27,7 @@
  */
 
 import { join, resolve } from "node:path";
-import { createMcpToolName, mcpNamespace, mcpServerSummary } from "@earendil-works/pi-mcp";
+import { createMcpToolName, type McpOutputSaver, mcpNamespace, mcpServerSummary } from "@earendil-works/pi-mcp";
 import type { SelectItem } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
 import { getAgentDir } from "../../config.ts";
@@ -62,7 +62,7 @@ import {
 import { loadMcpRuntime } from "./runtime.lazy.ts";
 import type * as McpRuntime from "./runtime.ts";
 import type { McpServerConnection, McpServerLog, McpTransportFactory } from "./runtime.ts";
-import { createMcpToolDefinition, createMcpToolRenderers, type McpToolDetails } from "./tools.ts";
+import { createMcpToolDefinition, createMcpToolRenderers, type McpToolDetails, saveToTempFile } from "./tools.ts";
 import { type McpMenu, type McpUi, showMcpManager } from "./ui.ts";
 
 export type { McpTransportFactory } from "./runtime.ts";
@@ -79,6 +79,13 @@ export interface McpExtensionOptions {
 	 * name (`[A-Za-z0-9_-]`, at most 64 characters), leaves the tool out; the server log says why.
 	 */
 	toolName?: (server: string, tool: string) => string;
+	/**
+	 * Keeps output too long for the model, and blob resources, and returns the path the model is told.
+	 * Defaults to a file in the host's temp directory. `server` is the server the output came from, or
+	 * undefined for a listing across servers. A host whose tools run elsewhere (a remote sandbox) keeps
+	 * it there. If it throws, the model is told the output couldn't be saved, with the error's message.
+	 */
+	saveOutput?: (server: string | undefined, data: string | Uint8Array, extension: string) => Promise<string>;
 	/** Defaults to `mcp-auth.json` in the agent directory. */
 	credentials?: McpOAuthCredentialStore;
 	/** File server log messages are appended to. Defaults to `mcp.log` in the agent directory. */
@@ -378,6 +385,11 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 			return serverLog;
 		};
 
+		const saveOutputFor = (server: string | undefined): McpOutputSaver => {
+			const save = options.saveOutput;
+			return save ? (data, extension) => save(server, data, extension) : saveToTempFile;
+		};
+
 		/** pi tool name to the `<server>\0<tool>` it was assigned to, so names stay unique and stable. */
 		const toolOwners = new Map<string, string>();
 		/** Tool names currently offered by each server. */
@@ -449,6 +461,7 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 					exposure: getMcpToolExposure(entry.config, tool.name),
 					namespace,
 					timeoutMs: connection.timeoutMs,
+					saveOutput: saveOutputFor(server),
 					getClient: async () => {
 						// A prepared call can outlive this definition's connection while the readiness
 						// hook waits for a disable/re-enable. Resolve the replacement at execution time.
@@ -510,7 +523,11 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 			if (next === resourceToolsExposure || (resourceToolsExposure === undefined && next === "hidden")) return;
 			const wasDirect = resourceToolsExposure === "direct";
 			resourceToolsExposure = next;
-			const resourceDefinitions = createMcpResourceToolDefinitions({ exposure: next, servers: resourceServers });
+			const resourceDefinitions = createMcpResourceToolDefinitions({
+				exposure: next,
+				servers: resourceServers,
+				saveOutput: saveOutputFor,
+			});
 			for (const definition of resourceDefinitions) pi.registerTool(definition);
 			if (wasDirect) {
 				const names = new Set(resourceDefinitions.map((definition) => definition.name));

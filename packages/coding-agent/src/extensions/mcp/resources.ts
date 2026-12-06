@@ -16,6 +16,7 @@ import {
 	type ListResourcesResult,
 	type ListResourceTemplatesResult,
 	limitMcpContent,
+	type McpOutputSaver,
 	type McpRequestOptions,
 	type ReadResourceResult,
 	type Resource,
@@ -181,10 +182,11 @@ async function jsonResult(
 	tool: string,
 	server: string | undefined,
 	payload: Record<string, unknown>,
+	saveOutput: McpOutputSaver,
 ): Promise<{ content: (TextContent | ImageContent)[]; details: McpToolDetails; structuredContent: JsonValue }> {
 	const { content, fullOutputPath } = await limitMcpContent(
 		[{ type: "text", text: JSON.stringify(payload) }],
-		saveToTempFile,
+		saveOutput,
 	);
 	return {
 		content,
@@ -199,7 +201,10 @@ async function jsonResult(
 export function createMcpResourceToolDefinitions(options: {
 	exposure: McpExposure;
 	servers: () => readonly McpResourceServer[];
+	/** Where output too long for the model, and blob resources, go, by server. Default: the host's temp directory. */
+	saveOutput?: (server: string | undefined) => McpOutputSaver;
 }): ToolDefinition<TSchema, McpToolDetails>[] {
+	const saveOutput = options.saveOutput ?? (() => saveToTempFile);
 	const readOnly: ToolAnnotations = { readOnlyHint: true };
 
 	const findServer = (name: string): McpResourceServer => {
@@ -275,7 +280,8 @@ export function createMcpResourceToolDefinitions(options: {
 				},
 				(server, requestOptions) => server.allResources(requestOptions),
 			);
-			return jsonResult(LIST_MCP_RESOURCES_TOOL, stringArgument(params, "server"), payload);
+			const listed = stringArgument(params, "server");
+			return jsonResult(LIST_MCP_RESOURCES_TOOL, listed, payload, saveOutput(listed));
 		},
 	};
 
@@ -299,7 +305,8 @@ export function createMcpResourceToolDefinitions(options: {
 				},
 				(server, requestOptions) => server.allResourceTemplates(requestOptions),
 			);
-			return jsonResult(LIST_MCP_RESOURCE_TEMPLATES_TOOL, stringArgument(params, "server"), payload);
+			const listed = stringArgument(params, "server");
+			return jsonResult(LIST_MCP_RESOURCE_TEMPLATES_TOOL, listed, payload, saveOutput(listed));
 		},
 	};
 
@@ -323,10 +330,11 @@ export function createMcpResourceToolDefinitions(options: {
 				...(result.contents.length > 1 ? [{ type: "text" as const, text: `${contents.uri}:` }] : []),
 				{ type: "resource" as const, resource: contents },
 			]);
-			const converted = await toMcpModelContent(server.name, { content: blocks }, { saveOutput: saveToTempFile });
+			const save = saveOutput(server.name);
+			const converted = await toMcpModelContent(server.name, { content: blocks }, { saveOutput: save });
 			const { content, fullOutputPath } = await limitMcpContent(
 				converted.length > 0 ? converted : [{ type: "text", text: `Resource ${uri} is empty.` }],
-				saveToTempFile,
+				save,
 			);
 			const contents = result.contents.map(({ _meta: _ignored, ...rest }) => rest);
 			return {

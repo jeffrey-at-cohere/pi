@@ -12,6 +12,7 @@ import type { SessionManager } from "../../src/core/session-manager.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import type { McpExposure, McpServerEntry } from "../../src/extensions/mcp/config.ts";
 import { createMcpExtension, MCP_SERVERS_SECTION, type McpExtensionOptions } from "../../src/extensions/mcp/index.ts";
+import { READ_MCP_RESOURCE_TOOL } from "../../src/extensions/mcp/resources.ts";
 import { createToolSearchExtension } from "../../src/extensions/tool-search/index.ts";
 import { TOOL_SEARCH_DESCRIPTION } from "../../src/extensions/tool-search/tool.ts";
 import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.ts";
@@ -478,6 +479,66 @@ describe("AgentSession MCP integration", () => {
 		const log = readFileSync(logPath, "utf8");
 		expect(log).toContain('tool "fail" left out: its name "bad name" isn\'t a valid tool name');
 		expect(log).toContain('tool "shot" left out: its name "lookup" is taken');
+	});
+
+	it("keeps output too long for the model where saveOutput says, and tells the model that path", async () => {
+		const saved: Array<{ server: string | undefined; bytes: number; extension: string }> = [];
+		const { harness } = await setup("direct", undefined, {
+			resources: true,
+			mcpOptions: {
+				saveOutput: async (server, data, extension) => {
+					saved.push({ server, bytes: data.length, extension });
+					return `/sandbox/output-${saved.length}${extension}`;
+				},
+			},
+		});
+		const long = "x".repeat(30_000);
+		harness.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("mcp__docs__search", { query: long }),
+					fauxToolCall(READ_MCP_RESOURCE_TOOL, { server: "docs", uri: `docs://${long}` }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done"),
+		]);
+
+		await harness.session.prompt("go");
+
+		// The two calls run in parallel, so either can be saved first.
+		const searchBytes = `${long} guide\n${long} faq`.length;
+		expect(saved.map((entry) => [entry.server, entry.extension])).toEqual([
+			["docs", ".txt"],
+			["docs", ".txt"],
+		]);
+		const searchSaved = saved.findIndex((entry) => entry.bytes === searchBytes) + 1;
+		const readSaved = 3 - searchSaved;
+		expect(searchSaved).toBeGreaterThan(0);
+		expect(getMessageText(toolResult(harness, "mcp__docs__search"))).toContain(`/sandbox/output-${searchSaved}.txt`);
+		expect(getMessageText(toolResult(harness, READ_MCP_RESOURCE_TOOL))).toContain(`/sandbox/output-${readSaved}.txt`);
+	});
+
+	it("tells the model the output couldn't be saved when saveOutput refuses", async () => {
+		const { harness } = await setup("direct", undefined, {
+			mcpOptions: {
+				saveOutput: async () => {
+					throw new Error("no room for it");
+				},
+			},
+		});
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("mcp__docs__search", { query: "x".repeat(30_000) })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("done"),
+		]);
+
+		await harness.session.prompt("go");
+
+		const text = getMessageText(toolResult(harness, "mcp__docs__search"));
+		expect(text).toContain("Could not save the full output: no room for it");
+		expect(text).not.toContain(tmpdir());
 	});
 
 	it("declares directly exposed MCP tools to the model", async () => {
