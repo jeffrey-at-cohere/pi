@@ -27,7 +27,13 @@
  */
 
 import { join, resolve } from "node:path";
-import { createMcpToolName, type McpOutputSaver, mcpNamespace, mcpServerSummary } from "@earendil-works/pi-mcp";
+import {
+	createMcpToolName,
+	type McpOutputSaver,
+	type Tool as McpTool,
+	mcpNamespace,
+	mcpServerSummary,
+} from "@earendil-works/pi-mcp";
 import type { SelectItem } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
 import { getAgentDir } from "../../config.ts";
@@ -61,7 +67,7 @@ import {
 } from "./resources.ts";
 import { loadMcpRuntime } from "./runtime.lazy.ts";
 import type * as McpRuntime from "./runtime.ts";
-import type { McpServerConnection, McpServerLog, McpTransportFactory } from "./runtime.ts";
+import type { McpServerConnection, McpServerLog, McpTransportFactory, ServerState } from "./runtime.ts";
 import { createMcpToolDefinition, createMcpToolRenderers, type McpToolDetails, saveToTempFile } from "./tools.ts";
 import { type McpMenu, type McpUi, showMcpManager } from "./ui.ts";
 
@@ -108,6 +114,18 @@ export interface McpExtensionOptions {
 const DEFAULT_STARTUP_WAIT_MS = 10_000;
 /** What `createMcpToolName` produces, and what a chosen name must match. */
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** `pi.events` channel of {@link McpServerEvent}s. */
+export const MCP_SERVER_EVENT = "mcp:server";
+
+/**
+ * A server connected and its tools were registered, or its connection went to another state. Emitted
+ * on `pi.events` each time, so a host can wait for the servers it configured, see the tool schemas
+ * they offer under the names pi gave them, and stop waiting when one fails.
+ */
+export type McpServerEvent =
+	| { server: string; state: "connected"; tools: Array<{ name: string; tool: McpTool }> }
+	| { server: string; state: Exclude<ServerState, "connecting" | "connected">; error?: string };
 
 const RESOURCE_TOOL_NAMES: ReadonlySet<string> = new Set([
 	LIST_MCP_RESOURCES_TOOL,
@@ -451,6 +469,7 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 				current.add(name);
 				return name;
 			};
+			const registered: Array<{ name: string; tool: McpTool }> = [];
 			for (const tool of connection.tools) {
 				const name = assignName(tool.name, `${server}\0${tool.name}`);
 				if (name === undefined) continue;
@@ -481,6 +500,7 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 				});
 				definitions.set(definition.name, definition);
 				pi.registerTool(definition);
+				registered.push({ name: definition.name, tool });
 			}
 			serverTools.set(server, current);
 			// Tools cannot be unregistered, so tools the server dropped are re-registered as hidden. When
@@ -490,6 +510,7 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 				if (!current.has(name) && definition) pi.registerTool({ ...definition, exposure: "hidden" });
 			}
 			syncResourceTools();
+			pi.events.emit(MCP_SERVER_EVENT, { server, state: "connected", tools: registered } satisfies McpServerEvent);
 		};
 
 		/** Make a disabled server's tools unreachable. */
@@ -588,6 +609,14 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 			return url && credentials ? JSON.stringify(credentials.tokens(connection.name, url) ?? null) : "null";
 		};
 		const onConnectionChange = (connection: McpServerConnection) => {
+			const { state } = connection;
+			if (state !== "connecting" && state !== "connected") {
+				pi.events.emit(MCP_SERVER_EVENT, {
+					server: connection.name,
+					state,
+					...(connection.error ? { error: connection.error } : {}),
+				} satisfies McpServerEvent);
+			}
 			if (connection.state !== "needs-auth") tokensAtSignIn.delete(connection);
 			else if (!tokensAtSignIn.has(connection)) tokensAtSignIn.set(connection, storedTokens(connection));
 			emitChange();

@@ -71,7 +71,7 @@ const RESTART_CONNECT_TIMEOUT_MS = 10_000;
  * `disconnected`: the connection dropped (for example the stdio server exited); the next call
  * reconnects.
  */
-type ServerState = "connecting" | "connected" | "disconnected" | "needs-auth" | "failed" | "closed";
+export type ServerState = "connecting" | "connected" | "disconnected" | "needs-auth" | "failed" | "closed";
 
 export type McpTransportFactory = (
 	entry: McpServerEntry,
