@@ -1,3 +1,4 @@
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { createInMemoryModelRegistry } from "./model-runtime-test-utils.ts";
 /**
  * Tests for ExtensionRunner - conflict detection, error handling, tool wrapping.
@@ -1397,6 +1398,58 @@ describe("ExtensionRunner", () => {
 
 			await runner.emit({ type: "agent_end", messages: [] });
 			expect(calls).toEqual(["A", "C", "B"]);
+		});
+	});
+
+	describe("emitContext", () => {
+		const conversation = (): AgentMessage[] => [
+			{ role: "user", content: [{ type: "text", text: "hello" }], timestamp: 1 },
+			{ role: "user", content: [{ type: "text", text: "again" }], timestamp: 2 },
+		];
+
+		async function runnerWith(factory: ExtensionFactory): Promise<ExtensionRunner> {
+			const runtime = createExtensionRuntime();
+			const extension = await loadExtensionFromFactory(factory, tempDir, createEventBus(), runtime);
+			return new ExtensionRunner([extension], runtime, tempDir, sessionManager, modelRegistry);
+		}
+
+		it("returns the conversation as is when no context handler is registered", async () => {
+			const runner = await runnerWith((pi) => {
+				pi.on("tool_call", async () => undefined);
+			});
+			const messages = conversation();
+
+			// A copy per request would cost the whole conversation on every model call.
+			expect(await runner.emitContext(messages)).toBe(messages);
+		});
+
+		it("gives context handlers a copy, so in-place edits leave the conversation unchanged", async () => {
+			const runner = await runnerWith((pi) => {
+				pi.on("context", async (event) => {
+					const first = event.messages[0];
+					if (first.role === "user" && Array.isArray(first.content)) {
+						first.content.push({ type: "text", text: "edited" });
+					}
+				});
+			});
+			const messages = conversation();
+
+			const result = await runner.emitContext(messages);
+
+			expect(messages).toEqual(conversation());
+			expect(result[0]).not.toBe(messages[0]);
+		});
+
+		it("gives context_with_system handlers a copy too", async () => {
+			const runner = await runnerWith((pi) => {
+				pi.on("context_with_system", async (event) => {
+					event.messages.pop();
+				});
+			});
+			const messages = conversation();
+
+			expect(await runner.emitContext(messages)).toHaveLength(1);
+			expect(messages).toEqual(conversation());
 		});
 	});
 

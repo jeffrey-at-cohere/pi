@@ -1314,8 +1314,13 @@ export class ExtensionRunner {
 	 * Run the request-time transforms in two phases. `context` handlers see the conversation
 	 * only and Pi restores the prompt and tool state after each; `context_with_system`
 	 * handlers then see the full transcript and their output is used as returned.
+	 *
+	 * Handlers may edit messages in place, so they get a copy. Without handlers nothing can
+	 * edit them: the conversation is returned as is, as it would be without extensions, rather
+	 * than copied whole on every request.
 	 */
 	async emitContext(messages: AgentMessage[]): Promise<AgentMessage[]> {
+		if (!this.hasHandlers("context") && !this.hasHandlers("context_with_system")) return messages;
 		const ctx = this.createContext();
 		let currentMessages = structuredClone(messages);
 
