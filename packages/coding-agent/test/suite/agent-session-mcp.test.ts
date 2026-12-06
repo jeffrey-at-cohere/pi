@@ -1,4 +1,6 @@
-import { readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { SystemMessage, ToolResultMessage } from "@earendil-works/pi-ai/compat";
 import { createMcpToolName, type JsonRpcRequest, LATEST_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
@@ -9,7 +11,7 @@ import type { ExtensionAPI, ExtensionFactory } from "../../src/core/extensions/t
 import type { SessionManager } from "../../src/core/session-manager.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import type { McpExposure, McpServerEntry } from "../../src/extensions/mcp/config.ts";
-import { createMcpExtension, MCP_SERVERS_SECTION } from "../../src/extensions/mcp/index.ts";
+import { createMcpExtension, MCP_SERVERS_SECTION, type McpExtensionOptions } from "../../src/extensions/mcp/index.ts";
 import { createToolSearchExtension } from "../../src/extensions/tool-search/index.ts";
 import { TOOL_SEARCH_DESCRIPTION } from "../../src/extensions/tool-search/tool.ts";
 import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.ts";
@@ -142,6 +144,8 @@ describe("AgentSession MCP integration", () => {
 			withoutToolSearch?: boolean;
 			description?: string;
 			instructions?: string;
+			/** More `createMcpExtension` options. */
+			mcpOptions?: Partial<McpExtensionOptions>;
 		} = {},
 	) {
 		const {
@@ -156,6 +160,7 @@ describe("AgentSession MCP integration", () => {
 			withoutToolSearch,
 			description,
 			instructions,
+			mcpOptions,
 			...configOptions
 		} = options;
 		const calls: string[] = [];
@@ -183,6 +188,7 @@ describe("AgentSession MCP integration", () => {
 				createCodemodeExtension(),
 				...(withoutToolSearch ? [] : [createToolSearchExtension()]),
 				createMcpExtension({
+					...mcpOptions,
 					loadConfig: () => ({ servers: [entry], errors: [], ...configOptions }),
 					createTransport: () => {
 						const pair = createFakeServer(calls, { listTools, resources, instructions });
@@ -438,6 +444,40 @@ describe("AgentSession MCP integration", () => {
 		expect(result.isError).toBe(true);
 		expect(getMessageText(result)).toBe("Tool mcp__docs__search not found");
 		expect(calls).toEqual([]);
+	});
+
+	it("names the tools as the host chooses", async () => {
+		const { harness, calls } = await setup("direct", undefined, {
+			waitForTools: false,
+			mcpOptions: { toolName: (_server, tool) => `docs_${tool}` },
+		});
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("docs_search", { query: "named" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+
+		await harness.session.prompt("go");
+
+		expect(declaredToolNames(harness)).toEqual(["docs_search", "docs_fail", "docs_shot"]);
+		expect(getMessageText(toolResult(harness, "docs_search"))).toBe("named guide\nnamed faq");
+		expect(calls).toEqual(['search:{"query":"named"}']);
+	});
+
+	it("leaves out a tool whose chosen name is taken or invalid, and logs why", async () => {
+		const logPath = join(mkdtempSync(join(tmpdir(), "pi-mcp-log-")), "mcp.log");
+		const names: Record<string, string> = { search: "lookup", fail: "bad name", shot: "lookup" };
+		const { harness } = await setup("direct", undefined, {
+			waitForTools: false,
+			mcpOptions: { toolName: (_server, tool) => names[tool], logPath },
+		});
+		harness.setResponses([fauxAssistantMessage("done")]);
+
+		await harness.session.prompt("go");
+
+		expect(declaredToolNames(harness)).toEqual(["lookup"]);
+		const log = readFileSync(logPath, "utf8");
+		expect(log).toContain('tool "fail" left out: its name "bad name" isn\'t a valid tool name');
+		expect(log).toContain('tool "shot" left out: its name "lookup" is taken');
 	});
 
 	it("declares directly exposed MCP tools to the model", async () => {
