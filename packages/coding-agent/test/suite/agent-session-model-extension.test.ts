@@ -8,7 +8,7 @@ import {
 	type Usage,
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BuildSystemPromptOptions, ExtensionAPI } from "../../src/index.ts";
 import { createHarness, getAssistantTexts, type Harness } from "./harness.ts";
 
@@ -555,5 +555,39 @@ describe("AgentSession model and extension characterization", () => {
 		await harness.session.reload();
 
 		expect(lifecycleEvents).toEqual(["start:startup", "shutdown:reload", "start:reload"]);
+	});
+
+	it("shutdown aborts the run, emits session_shutdown once, then disposes", async () => {
+		const lifecycleEvents: string[] = [];
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_shutdown", async (event, ctx) => {
+						lifecycleEvents.push(`shutdown:${event.reason}:idle=${ctx.isIdle()}`);
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.bindExtensions({});
+		let release = () => {};
+		harness.setResponses([
+			() =>
+				new Promise((resolve) => {
+					release = () => resolve(fauxAssistantMessage("late"));
+				}),
+		]);
+		const run = harness.session.prompt("hello");
+		await vi.waitFor(() => expect(harness.session.isStreaming).toBe(true));
+
+		const ended = harness.session.shutdown();
+		release();
+		await ended;
+		await run;
+		await harness.session.shutdown("new");
+
+		// A host would otherwise reach into extensionRunner to let extensions clean up.
+		expect(lifecycleEvents).toEqual(["shutdown:quit:idle=true"]);
+		expect(() => harness.session.extensionRunner.createContext().cwd).toThrow(/stale/);
 	});
 });
