@@ -9,7 +9,13 @@ import type { ExtensionAPI, ExtensionFactory } from "../../src/core/extensions/t
 import type { SessionManager } from "../../src/core/session-manager.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import type { McpExposure, McpServerEntry } from "../../src/extensions/mcp/config.ts";
-import { createMcpExtension, MCP_SERVERS_SECTION } from "../../src/extensions/mcp/index.ts";
+import {
+	createMcpExtension,
+	MCP_SERVER_EVENT,
+	MCP_SERVERS_SECTION,
+	type McpExtensionOptions,
+	type McpServerEvent,
+} from "../../src/extensions/mcp/index.ts";
 import { createToolSearchExtension } from "../../src/extensions/tool-search/index.ts";
 import { TOOL_SEARCH_DESCRIPTION } from "../../src/extensions/tool-search/tool.ts";
 import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.ts";
@@ -142,6 +148,8 @@ describe("AgentSession MCP integration", () => {
 			withoutToolSearch?: boolean;
 			description?: string;
 			instructions?: string;
+			/** More `createMcpExtension` options, over the test's. */
+			mcpOptions?: Partial<McpExtensionOptions>;
 		} = {},
 	) {
 		const {
@@ -156,6 +164,7 @@ describe("AgentSession MCP integration", () => {
 			withoutToolSearch,
 			description,
 			instructions,
+			mcpOptions,
 			...configOptions
 		} = options;
 		const calls: string[] = [];
@@ -190,6 +199,7 @@ describe("AgentSession MCP integration", () => {
 						void pair.server.start();
 						return pair.client;
 					},
+					...mcpOptions,
 				}),
 			],
 		});
@@ -438,6 +448,53 @@ describe("AgentSession MCP integration", () => {
 		expect(result.isError).toBe(true);
 		expect(getMessageText(result)).toBe("Tool mcp__docs__search not found");
 		expect(calls).toEqual([]);
+	});
+
+	function recordServerEvents(): { events: McpServerEvent[]; extension: ExtensionFactory } {
+		const events: McpServerEvent[] = [];
+		return {
+			events,
+			extension: (pi) => {
+				pi.events.on(MCP_SERVER_EVENT, (event) => {
+					events.push(event as McpServerEvent);
+				});
+			},
+		};
+	}
+
+	it("tells extensions when a server connected, with its tools under their pi names", async () => {
+		const { events, extension } = recordServerEvents();
+		await setup("direct", undefined, { extensionFactories: [extension] });
+
+		await vi.waitFor(() => expect(events.length).toBeGreaterThan(0));
+		const [connected] = events;
+		expect(connected.state).toBe("connected");
+		if (connected.state !== "connected") return;
+		expect(connected.server).toBe("docs");
+		expect(connected.tools.map(({ name, tool }) => [name, tool.name])).toEqual([
+			["mcp__docs__search", "search"],
+			["mcp__docs__fail", "fail"],
+			["mcp__docs__shot", "shot"],
+		]);
+		expect(connected.tools[0].tool.inputSchema).toEqual(SERVER_TOOLS[0].inputSchema);
+	});
+
+	it("tells extensions when a server's connection failed, with the error", async () => {
+		const { events, extension } = recordServerEvents();
+		await setup("direct", undefined, {
+			extensionFactories: [extension],
+			waitForTools: false,
+			mcpOptions: {
+				createTransport: () => {
+					throw new Error("no route to the server");
+				},
+			},
+		});
+
+		await vi.waitFor(() => expect(events.length).toBeGreaterThan(0));
+		expect(events).toEqual([
+			{ server: "docs", state: "failed", error: expect.stringContaining("no route to the server") },
+		]);
 	});
 
 	it("declares directly exposed MCP tools to the model", async () => {
