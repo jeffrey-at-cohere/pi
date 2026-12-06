@@ -72,6 +72,13 @@ export interface McpExtensionOptions {
 	loadConfig?: (ctx: ExtensionContext) => LoadedMcpConfig;
 	/** Defaults to stdio and streamable HTTP transports built from the server config. */
 	createTransport?: McpTransportFactory;
+	/**
+	 * Name a server's tool gets in pi. Defaults to `mcp__<server>__<tool>`, with a hash suffix where
+	 * names collide. A host that presents MCP tools as its own (a persona of a training harness) names
+	 * them itself. A name another of these servers' tools already has, or one that isn't a valid tool
+	 * name (`[A-Za-z0-9_-]`, at most 64 characters), leaves the tool out; the server log says why.
+	 */
+	toolName?: (server: string, tool: string) => string;
 	/** Defaults to `mcp-auth.json` in the agent directory. */
 	credentials?: McpOAuthCredentialStore;
 	/** File server log messages are appended to. Defaults to `mcp.log` in the agent directory. */
@@ -92,6 +99,8 @@ export interface McpExtensionOptions {
 }
 
 const DEFAULT_STARTUP_WAIT_MS = 10_000;
+/** What `createMcpToolName` produces, and what a chosen name must match. */
+const TOOL_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 const RESOURCE_TOOL_NAMES: ReadonlySet<string> = new Set([
 	LIST_MCP_RESOURCES_TOOL,
@@ -400,7 +409,24 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 			const plain = [...new Set(connection.tools.map((tool) => tool.name))].map((tool) =>
 				createMcpToolName(server, tool),
 			);
-			const assignName = (tool: string, owner: string) => {
+			const assignName = (tool: string, owner: string): string | undefined => {
+				if (options.toolName) {
+					const chosen = options.toolName(server, tool);
+					const taken = toolOwners.get(chosen);
+					let problem: string | undefined;
+					if (!TOOL_NAME_PATTERN.test(chosen)) problem = "isn't a valid tool name";
+					else if ((taken !== undefined && taken !== owner) || current.has(chosen)) problem = "is taken";
+					if (problem !== undefined) {
+						serverLog?.write(server, {
+							level: "error",
+							data: `tool "${tool}" left out: its name "${chosen}" ${problem}`,
+						});
+						return undefined;
+					}
+					toolOwners.set(chosen, owner);
+					current.add(chosen);
+					return chosen;
+				}
 				const name = createMcpToolName(server, tool, (candidate) => {
 					const existing = toolOwners.get(candidate);
 					return (
@@ -414,10 +440,12 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 				return name;
 			};
 			for (const tool of connection.tools) {
+				const name = assignName(tool.name, `${server}\0${tool.name}`);
+				if (name === undefined) continue;
 				const definition = createMcpToolDefinition({
 					server,
 					tool,
-					name: assignName(tool.name, `${server}\0${tool.name}`),
+					name,
 					exposure: getMcpToolExposure(entry.config, tool.name),
 					namespace,
 					timeoutMs: connection.timeoutMs,
