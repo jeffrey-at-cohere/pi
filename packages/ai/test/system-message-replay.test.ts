@@ -11,6 +11,7 @@ import {
 	hasNonAdditiveToolChanges,
 	hasToolRedefinitions,
 	normalizeContext,
+	toToolDeclaration,
 } from "../src/utils/transcript.ts";
 
 function tool(name: string, description = `${name} tool`): Tool {
@@ -121,6 +122,18 @@ describe("system message replay", () => {
 			toolsRemoved: [{ name: "a" }, { name: "b" }],
 		});
 		expect(getToolStateChanges([tool("a")], [tool("a")])).toEqual({ toolsAdded: [], toolsRemoved: [] });
+	});
+
+	test("declarations of one schema object share its plain copy", () => {
+		const schema = Type.Object({ path: Type.String() });
+		// Two sessions wrap the same tool module's schema in their own tool objects.
+		const first = toToolDeclaration({ name: "read", description: "read", parameters: schema });
+		const second = toToolDeclaration({ name: "read", description: "read", parameters: schema });
+
+		expect(second.parameters).toBe(first.parameters);
+		expect(first.parameters).not.toBe(schema);
+		expect(first.parameters).toEqual(JSON.parse(JSON.stringify(schema)));
+		expect(declarationsEqual(first, { name: "read", description: "read", parameters: schema })).toBe(true);
 	});
 
 	test("detects non-additive tool history and redefinitions", () => {

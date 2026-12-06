@@ -119,12 +119,28 @@ export function resolveTranscript(
 	return supportsMidConvoSystemMessages ? context : collapseSystemMessages(context);
 }
 
-/** Strip executable and display-only fields from a tool before transcript comparison or persistence. */
+// Every session of a process declares the same schema objects (a tool module's constant). Each one's
+// plain JSON copy is built once and shared by every declaration of it, as declarations are immutable.
+const plainSchemas = new WeakMap<Tool["parameters"], Tool["parameters"]>();
+
+function plainSchema(parameters: Tool["parameters"]): Tool["parameters"] {
+	let plain = plainSchemas.get(parameters);
+	if (!plain) {
+		plain = JSON.parse(JSON.stringify(parameters)) as Tool["parameters"];
+		plainSchemas.set(parameters, plain);
+	}
+	return plain;
+}
+
+/**
+ * Strip executable and display-only fields from a tool before transcript comparison or persistence.
+ * Declarations of the same schema object share one plain copy of it.
+ */
 export function toToolDeclaration(tool: Tool): Tool {
 	return {
 		name: tool.name,
 		description: tool.description,
-		parameters: JSON.parse(JSON.stringify(tool.parameters)) as Tool["parameters"],
+		parameters: plainSchema(tool.parameters),
 		...(tool.constrainedSampling === undefined ? {} : { constrainedSampling: tool.constrainedSampling }),
 	};
 }
