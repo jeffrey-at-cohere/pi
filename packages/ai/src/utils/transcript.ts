@@ -119,14 +119,38 @@ export function resolveTranscript(
 	return supportsMidConvoSystemMessages ? context : collapseSystemMessages(context);
 }
 
-/** Strip executable and display-only fields from a tool before transcript comparison or persistence. */
+// The agent declares and compares its tools before every request; building a declaration copies
+// the whole schema. Tools and declarations are immutable once declared, as transcripts are, so each
+// object's declaration and its serialized form are built once.
+const declarations = new WeakMap<Tool, Tool>();
+const serializedDeclarations = new WeakMap<Tool, string>();
+
+/**
+ * Strip executable and display-only fields from a tool before transcript comparison or persistence.
+ * The same tool object gets the same declaration, and a declaration is its own declaration.
+ */
 export function toToolDeclaration(tool: Tool): Tool {
-	return {
+	const cached = declarations.get(tool);
+	if (cached) return cached;
+	const declaration: Tool = {
 		name: tool.name,
 		description: tool.description,
 		parameters: JSON.parse(JSON.stringify(tool.parameters)) as Tool["parameters"],
 		...(tool.constrainedSampling === undefined ? {} : { constrainedSampling: tool.constrainedSampling }),
 	};
+	declarations.set(tool, declaration);
+	declarations.set(declaration, declaration);
+	return declaration;
+}
+
+function serializedDeclaration(tool: Tool): string {
+	const declaration = toToolDeclaration(tool);
+	let serialized = serializedDeclarations.get(declaration);
+	if (serialized === undefined) {
+		serialized = JSON.stringify(declaration);
+		serializedDeclarations.set(declaration, serialized);
+	}
+	return serialized;
 }
 
 /**
@@ -135,10 +159,11 @@ export function toToolDeclaration(tool: Tool): Tool {
  * Both sides go through {@link toToolDeclaration} first: its JSON round-trip drops the
  * schema metadata keys (TypeBox's non-enumerable kind marks) and `undefined` fields that a structural comparison would see, and
  * builds both objects with the same key order, so comparing the serialized declarations
- * is exact. This avoids a deep-equal dependency in a browser-safe package.
+ * is exact. This avoids a deep-equal dependency in a browser-safe package. Each serialized
+ * declaration is built once per object (see {@link toToolDeclaration}).
  */
 export function declarationsEqual(left: Tool, right: Tool): boolean {
-	return JSON.stringify(toToolDeclaration(left)) === JSON.stringify(toToolDeclaration(right));
+	return left === right || serializedDeclaration(left) === serializedDeclaration(right);
 }
 
 export interface ToolStateChanges {

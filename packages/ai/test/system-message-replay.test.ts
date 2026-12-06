@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { Message, Tool, TranscriptContext } from "../src/types.ts";
 import { getSystemMessageText, renderSystemMessageUpdate } from "../src/utils/text.ts";
 import {
@@ -11,6 +11,7 @@ import {
 	hasNonAdditiveToolChanges,
 	hasToolRedefinitions,
 	normalizeContext,
+	toToolDeclaration,
 } from "../src/utils/transcript.ts";
 
 function tool(name: string, description = `${name} tool`): Tool {
@@ -121,6 +122,31 @@ describe("system message replay", () => {
 			toolsRemoved: [{ name: "a" }, { name: "b" }],
 		});
 		expect(getToolStateChanges([tool("a")], [tool("a")])).toEqual({ toolsAdded: [], toolsRemoved: [] });
+	});
+
+	test("declares and compares the same tools again without copying their schemas", () => {
+		const executable = [tool("a"), tool("b")];
+		const declared = executable.map(toToolDeclaration);
+		expect(toToolDeclaration(executable[0])).toBe(declared[0]);
+		expect(toToolDeclaration(declared[0])).toBe(declared[0]);
+		getToolStateChanges(declared, executable);
+		const parse = vi.spyOn(JSON, "parse");
+		const stringify = vi.spyOn(JSON, "stringify");
+
+		// The agent loop runs this before every request, with the same tool objects.
+		const changes = getToolStateChanges(declared, executable.map(toToolDeclaration));
+		const jsonCalls = parse.mock.calls.length + stringify.mock.calls.length;
+		vi.restoreAllMocks();
+
+		expect(changes).toEqual({ toolsAdded: [], toolsRemoved: [] });
+		expect(jsonCalls).toBe(0);
+	});
+
+	test("a tool object with a changed schema is a new declaration", () => {
+		const before = tool("a");
+		const after = { ...before, parameters: Type.Object({ path: Type.String() }) };
+		expect(declarationsEqual(toToolDeclaration(before), after)).toBe(false);
+		expect(getToolStateChanges([toToolDeclaration(before)], [after]).toolsAdded).toEqual([toToolDeclaration(after)]);
 	});
 
 	test("detects non-additive tool history and redefinitions", () => {
