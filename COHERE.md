@@ -1,8 +1,8 @@
 # Cohere's build of Pi
 
-This branch (`cohere/v1.8.0-perf` of jeffrey-at-cohere/pi) is Pi `v1.8.0` plus fixes Cohere needs to run
-many SDK sessions in one process (the pi harness host, ARRIS `tools/pi-host`). Each fix is also its
-own branch from upstream `main`, so it can go upstream as its own PR.
+`main` of jeffrey-at-cohere/pi is Pi `v1.8.0` plus fixes Cohere needs to run many SDK sessions in
+one process (the pi harness host, ARRIS `tools/pi-host`); it doesn't track upstream's `main`. Each fix
+is also its own branch from upstream `main` (earendil-works/pi), so it can go upstream as its own PR.
 
 | Fix | Branch from `main` |
 |---|---|
