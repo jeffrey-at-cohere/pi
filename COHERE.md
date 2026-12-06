@@ -14,8 +14,11 @@ is also its own branch from upstream `main` (earendil-works/pi), so it can go up
 | `loadExtensionFromFactory` exported | `feat/export-load-extension-from-factory` |
 | Extension errors on stderr when nothing listens | `fix/extension-errors-visible-by-default` |
 | A headless extension context gets a theme instead of throwing | `fix/headless-theme` |
+| MCP: the host names a server's tools (`toolName`) | `feat/mcp-tool-name-option` |
+| MCP: the host decides where long output and blobs go (`saveOutput`) | `feat/mcp-save-output-option` |
+| MCP: each server's connection reported on `pi.events` (`mcp:server`) | `feat/mcp-server-event` |
 
-Measurements: Linear SOVAI-1280 and SOVAI-1283.
+Measurements: Linear SOVAI-1280 and SOVAI-1283; the MCP changes: SOVAI-1292.
 
 ## The rule: the in-sandbox tools never change
 
